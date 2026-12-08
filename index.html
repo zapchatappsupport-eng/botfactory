@@ -493,6 +493,7 @@ document.addEventListener("click",e=>{if(e.target.closest("#themeBtn")){const c=
 button{touch-action:manipulation}
 button:active{transform:scale(.97)}
 </style>
+<style>#bfLine{opacity:0}</style>
 </head>
 <body class="dark">
 
@@ -1090,6 +1091,7 @@ const closeM = () => $("mdim").classList.remove("on");
 $("mdim").onclick = e => { if (e.target === $("mdim")) closeM(); };
 
 function newModal(){
+  if (bots.length && bots.every(b => b.role === "admin")) return toast("Only a bot owner can add bots", "err");
   openM(`<h3>Connect your bot</h3><p>Paste the token from @BotFather. We verify it and add the bot to your workspace.</p>
     <label>Bot token</label><input id="mTok" placeholder="123456789:ABCdef..." autocomplete="off" autocapitalize="off" spellcheck="false">
     <label>Display name <small>(optional)</small></label><input id="mNm" placeholder="Leave empty to auto-detect" maxlength="64" autocomplete="off">
@@ -1118,7 +1120,7 @@ function detailModal(b){
     <div class="mb" style="margin-top:14px">
       <button data-m="x">Close</button>
       <button class="pri" data-m="edit" data-id="${b.id}">Customize</button>
-      <button class="out" data-m="ask" data-id="${b.id}">Delete</button>
+      ${b.role === "admin" ? "" : `<button class="out" data-m="admin" data-id="${b.id}">Admin</button><button class="out" data-m="ask" data-id="${b.id}">Delete</button>`}
     </div>`);
 }
 
@@ -1130,6 +1132,9 @@ $("mdl").onclick = e => {
   if (m === "ask" && b) confirmDel(b);
   if (m === "edit" && b){ closeM(); openStudio(b); }
   if (m === "reset"){ closeM(); if (activeBot) resetBot(activeBot); }
+  if (m === "admin" && b) adminModal(b);
+  if (m === "adminsave" && b) saveAdmin(b);
+  if (m === "openbot" && b){ closeM(); openBotChat(b); }
   if (m === "ok"){
     const k = $("mTok").value.trim(), nm = $("mNm").value.trim();
     if (!/^\d+:\S{8,}$/.test(k)) return toast("Enter a valid bot token", "err");
@@ -1156,6 +1161,35 @@ $("mdl").onclick = e => {
     setTimeout(() => { bots = bots.filter(x => x !== b); render(); toast("Bot deleted"); }, 280);
   }
 };
+
+// ================= ADMIN (per hosted bot) =================
+const botLink = b => "https://t.me/" + String(b.user || "").replace(/^@/, "") + "?start=admin";
+const openBotChat = b => {
+  const u = botLink(b);
+  try { if (tg && tg.openTelegramLink) return tg.openTelegramLink(u); } catch(e){}
+  window.open(u, "_blank");
+};
+function adminModal(b){
+  if (!b || b.demo) return;
+  if (b.role === "admin") return toast("Only the bot owner can change the admin", "err");
+  openM(`<h3>Bot admin</h3><p>The admin you add can open this Mini App from inside <b>${esc(b.user)}</b> and edit only this bot. They cannot add or delete bots.</p>
+    ${b.adminId ? `<div class="kv"><span>Current admin</span><b class="mono">${esc(b.adminId)}</b></div>` : ""}
+    <label>Admin Telegram ID</label><input id="mAdm" inputmode="numeric" placeholder="e.g. 123456789" value="${esc(b.adminId || "")}" autocomplete="off">
+    <div class="mb"><button data-m="x">Cancel</button><button class="pri" data-m="adminsave" data-id="${b.id}">Save admin</button></div>`);
+  setTimeout(() => $("mAdm")?.focus({preventScroll:true}), 250);
+}
+async function saveAdmin(b){
+  const v = ($("mAdm").value || "").trim();
+  if (!/^\d{5,15}$/.test(v)) return toast("Enter a valid numeric Telegram ID", "err");
+  // BACKEND HOOK: POST /api/set-admin {botId, adminId} -> { ok:true }   (MiniAPI action: set_admin, owner-checked via owned_bid)
+  const r = await apiCall("/api/set-admin", { method: "POST", body: JSON.stringify({ botId: b.id, adminId: v }) });
+  if (!r) return;
+  b.adminId = v;
+  openM(`<div class="okwrap"><svg class="okc" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M15 27l8 8 14-16"/></svg>
+    <h3>Admin added</h3><p>Now open the bot so the keyboard below shows <b>/start</b> and the Mini App button. The admin can then use <b>Edit bot</b> for everything.</p></div>
+    <div class="kv"><span>Admin ID</span><b class="mono">${esc(v)}</b></div>
+    <div class="mb col"><button class="pri" data-m="openbot" data-id="${b.id}">Open bot</button><button data-m="x">Done</button></div>`);
+}
 
 function copyText(v){
   const old = () => {
@@ -1678,7 +1712,7 @@ function updateLive(x, y){
   if (!line){ line = document.createElement("div"); line.id = "bfLine"; document.body.appendChild(line); }
   const put = (l, t, w, h) => line.style.cssText = `display:block;left:${l}px;top:${t}px;width:${w}px;height:${h}px`;
   const box = c.box.getBoundingClientRect();
-  if (y < box.top - 60 || y > box.bottom + 80){ ld.target = null; line.style.display = "none"; return; }
+  if (y < box.top - 60 || y > box.bottom + 80){ ld.target = null; line.style.display = "none"; shiftPreview(c, rows, null); return; }
   for (let i = 0; i < rows.length; i++){
     const r = rows[i].getBoundingClientRect();
     if (y < r.top + 9 || y > r.bottom - 9) continue;
@@ -1686,14 +1720,29 @@ function updateLive(x, y){
     if (others.length >= 3) break;
     const at = others.filter(e => { const q = e.getBoundingClientRect(); return x > q.left + q.width / 2; }).length;
     ld.target = { row: i, at };
+    shiftPreview(c, rows, ld.target);
     const q = others.length ? others[Math.min(at, others.length - 1)].getBoundingClientRect() : r;
     put((at < others.length ? q.left : q.right) - 2, r.top, 4, r.height);
     return;
   }
   const n = rows.filter(r => { const q = r.getBoundingClientRect(); return y > q.top + q.height / 2; }).length;
   ld.target = { newRow: n };
+  shiftPreview(c, rows, ld.target);
   const q = rows[Math.min(n, rows.length - 1)].getBoundingClientRect();
   put(box.left, (n < rows.length ? q.top : q.bottom) - 2, box.width, 4);
+}
+function shiftPreview(c, rows, t){
+  c.box.querySelectorAll(c.btn + "[data-id]").forEach(e => { if (e !== ld.bt) e.style.translate = ""; });
+  rows.forEach((row, i) => {
+    const items = [...row.querySelectorAll(c.btn + "[data-id]")].filter(e => e !== ld.bt);
+    items.forEach((e, k) => {
+      e.style.transition = "translate .18s ease, scale .18s ease";
+      e.style.scale = "";
+      if (!t) return;
+      if (t.newRow !== undefined) e.style.translate = i >= t.newRow ? "0 14px" : "0 -6px";
+      else if (i === t.row){ e.style.translate = k < t.at ? "-16px 0" : "16px 0"; e.style.scale = ".9"; }
+    });
+  });
 }
 function moveButton(rows, id, t){
   const list = rows.filter(r => r.length).map(r => [...r]);
@@ -1709,6 +1758,7 @@ function endLive(commit){
   noClickUntil = Date.now() + 400;
   const t = commit ? d.target : null, rows = kb[d.sc];
   const line = $("bfLine"); if (line) line.style.display = "none";
+  document.querySelectorAll("[data-id]").forEach(e => { e.style.translate = ""; e.style.scale = ""; });
   if (t) kb[d.sc] = moveButton(rows, d.id, t);
   renderAll();
   const box = liveCfg(d.sc).box, el = box && box.querySelector(`[data-id="${d.id}"]`);
@@ -1748,7 +1798,7 @@ $("rbSample").onclick = demoSample;
 $("rbFresh").onclick = () => { demoBot.config = null; openStudio(demoBot); };
 $("studioReset").onclick = () => {
   const full = 'class="btn confirm" style="width:100%;margin-top:10px;flex:none;padding:12px"';
-  openM(`<h3>Edit bot</h3><button id="mDesc" ${full}>Edit description</button><button id="mStart" ${full}>Edit start message</button><button id="mReset" ${full}>Restart setup</button>`);
+  openM(`<h3>Edit bot</h3><button id="mDesc" ${full}>Edit description</button><button id="mStart" ${full}>Edit start message</button><button id="mReset" ${full}>Restart setup</button>${activeBot && !activeBot.demo && activeBot.role !== "admin" ? `<button id="mAdmin" ${full}>Add / change admin</button>` : ""}`);
   const editor = (title, value, max, apply) => {
     openM(`<h3>${title}</h3><textarea id="mText" rows="6" maxlength="${max}" style="width:100%;padding:10px;font:inherit">${esc(value || "")}</textarea><button id="mSave" ${full}>Save</button>`);
     $("mSave").onclick = () => {
@@ -1760,6 +1810,7 @@ $("studioReset").onclick = () => {
   $("mDesc").onclick = () => editor("Description", desc, 512, v => desc = v);
   $("mStart").onclick = () => editor("Start message", startMsg, 1000, v => { if (v) startMsg = v; });
   $("mReset").onclick = () => { closeM(); restartSetup(); };
+  if ($("mAdmin")) $("mAdmin").onclick = () => adminModal(activeBot);
 };
 const restartSetup = () => {
   if (!activeBot) return;
