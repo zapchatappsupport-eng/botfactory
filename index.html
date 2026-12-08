@@ -480,6 +480,19 @@ button{cursor:pointer;border:0;background:none}
 addEventListener("load",e=>{const i=e.target;if(i.tagName==="IMG"&&i.closest(".bot-av,.tg-av")&&i.naturalWidth<2)i.remove()},true);
 document.addEventListener("click",e=>{if(e.target.closest("#themeBtn")){const c=document.documentElement.classList;c.add("no-anim");setTimeout(()=>c.remove("no-anim"),150)}},true);
 </script>
+<style>
+#bfLoad.on{align-content:center;justify-items:center;gap:14px}
+#bfLoad.on::after{content:"Please wait, updating your bot…";color:#fff;font-weight:700;font-size:15px}
+#bfStat{position:fixed;left:16px;right:16px;top:70px;z-index:10000;display:none;padding:14px 16px;border-radius:16px;text-align:center;font-weight:700;font-size:14px;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+</style>
+<style>
+#bfLine{position:fixed;z-index:9000;display:none;border-radius:4px;background:#2481cc;pointer-events:none}
+.orbit,.ring,.spk,.cta::after,.chart-empty .scan,.chart-empty .hb,.step.cur .sn,.live-dot,.demo-ribbon .dot{animation:none!important}
+.chart-empty .hb{stroke-dashoffset:0}
+*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;-webkit-tap-highlight-color:transparent}
+button{touch-action:manipulation}
+button:active{transform:scale(.97)}
+</style>
 </head>
 <body class="dark">
 
@@ -649,6 +662,7 @@ document.addEventListener("click",e=>{if(e.target.closest("#themeBtn")){const c=
 </div>
 
 <div id="bfLoad" role="status" aria-label="Saving"><i></i></div>
+<div id="bfStat" role="status"></div>
 <div class="toast-bar" id="toastBar"><span id="toastTxt"></span></div>
 
 <script>
@@ -702,6 +716,15 @@ function setStepSegs(step){
 }
 
 let busy = 0; const sent = {};
+let statTimer;
+function saveStat(ok, msg){
+  const el = $("bfStat");
+  el.textContent = ok ? "✅ Saved to your bot. Send /start there to see it." : "❌ Not saved: " + msg;
+  el.style.background = ok ? "#15803d" : "#b91c1c";
+  el.style.display = "block";
+  clearTimeout(statTimer);
+  statTimer = setTimeout(() => el.style.display = "none", ok ? 4000 : 7000);
+}
 const loading = d => { busy += d; $("bfLoad").classList.toggle("on", busy > 0); };
 async function apiCall(path, opts = {}){
   if (!/^https?:/.test(location.protocol)) return null;
@@ -713,19 +736,23 @@ async function apiCall(path, opts = {}){
     sent[key] = opts.body;
   }
   if (post) loading(1);
+  if (key){ $("bfStat").style.display = "none"; try { tg.enableClosingConfirmation(); } catch(e){} }
   try {
     const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tgInitData, ...(opts.headers || {}) } });
     const data = await res.json();
     if (!res.ok || data.ok === false) throw new Error(data.error || "Server error");
+    if (key) saveStat(true);
     return data;
   } catch(e){
+    if (!post && !opts.retried){ await sleep(1500); return apiCall(path, { ...opts, retried: true }); }
     if (key) delete sent[key];
-    toast(e.message || "Bot se connect nahi hua", "err");
+    if (key) saveStat(false, e.message); else toast(e.message || "Bot se connect nahi hua", "err");
     return null;
-  } finally { if (post) loading(-1); }
+  } finally { if (post) loading(-1); if (key && !busy) try { tg.disableClosingConfirmation(); } catch(e){} }
 }
 
 let bots = [];
+if (!tgInitData) setTimeout(() => toast("Open this app from the bot with /app", "err"), 800);
 
 let view = "home", q = "", T0 = null;
 const fmt = n => n >= 1000 ? (n/1000).toFixed(1).replace(".0","") + "k" : n;
@@ -1634,32 +1661,43 @@ function startLive(){
 }
 function updateLive(x, y){
   const c = ld.c;
-  const hit = ld.slots.find(s => x >= s.r.left && x <= s.r.right && y >= s.r.top && y <= s.r.bottom);
-  const below = !hit && y > ld.bottom + 6 && y < ld.bottom + 70;
-  const next = hit && hit.el !== ld.bt ? hit.el : null;
-  ld.target = below ? { t: "new" } : next ? { t: "swap", id: +next.dataset.id } : null;
-  if (next === (ld.swapped || null)) return;
-  // between two buttons: keep the current preview instead of flickering back
-  if (!hit && !below && y <= ld.bottom){ ld.target = ld.swapped ? { t: "swap", id: +ld.swapped.dataset.id } : null; return; }
-  glide(c.box, c.btn + "[data-id]", () => {
-    if (ld.swapped) swapNodes(ld.bt, ld.swapped);
-    if (next) swapNodes(ld.bt, next);
-    ld.swapped = next;
-  });
+  const rows = [...c.box.querySelectorAll(c.row)].filter(r => r.querySelector(c.btn + "[data-id]"));
+  let line = $("bfLine");
+  if (!line){ line = document.createElement("div"); line.id = "bfLine"; document.body.appendChild(line); }
+  const put = (l, t, w, h) => line.style.cssText = `display:block;left:${l}px;top:${t}px;width:${w}px;height:${h}px`;
+  const box = c.box.getBoundingClientRect();
+  if (y < box.top - 60 || y > box.bottom + 80){ ld.target = null; line.style.display = "none"; return; }
+  for (let i = 0; i < rows.length; i++){
+    const r = rows[i].getBoundingClientRect();
+    if (y < r.top + 9 || y > r.bottom - 9) continue;
+    const others = [...rows[i].querySelectorAll(c.btn + "[data-id]")].filter(e => e !== ld.bt);
+    if (others.length >= 3) break;
+    const at = others.filter(e => { const q = e.getBoundingClientRect(); return x > q.left + q.width / 2; }).length;
+    ld.target = { row: i, at };
+    const q = others.length ? others[Math.min(at, others.length - 1)].getBoundingClientRect() : r;
+    put((at < others.length ? q.left : q.right) - 2, r.top, 4, r.height);
+    return;
+  }
+  const n = rows.filter(r => { const q = r.getBoundingClientRect(); return y > q.top + q.height / 2; }).length;
+  ld.target = { newRow: n };
+  const q = rows[Math.min(n, rows.length - 1)].getBoundingClientRect();
+  put(box.left, (n < rows.length ? q.top : q.bottom) - 2, box.width, 4);
+}
+function moveButton(rows, id, t){
+  const list = rows.filter(r => r.length).map(r => [...r]);
+  const from = list.find(r => r.some(b => b.id === id));
+  if (!from) return rows;
+  const dest = t.newRow === undefined ? list[t.row] : null;
+  const [m] = from.splice(from.findIndex(b => b.id === id), 1);
+  if (dest) dest.splice(t.at, 0, m); else list.splice(t.newRow, 0, [m]);
+  return list.filter(r => r.length);
 }
 function endLive(commit){
   const d = ld; ld = null; if (!d || !d.active) return;
   noClickUntil = Date.now() + 400;
   const t = commit ? d.target : null, rows = kb[d.sc];
-  const find = id => { for (const r of rows){ const i = r.findIndex(b => b.id === id); if (i > -1) return [r, i]; } };
-  const from = find(d.id);
-  if (from && t && t.t === "swap"){
-    const to = find(t.id);
-    if (to){ const a = from[0][from[1]]; from[0][from[1]] = to[0][to[1]]; to[0][to[1]] = a; }
-  } else if (from && t && t.t === "new"){
-    const [m] = from[0].splice(from[1], 1);
-    kb[d.sc] = [...rows.filter(r => r.length), [m]];
-  }
+  const line = $("bfLine"); if (line) line.style.display = "none";
+  if (t) kb[d.sc] = moveButton(rows, d.id, t);
   renderAll();
   const box = liveCfg(d.sc).box, el = box && box.querySelector(`[data-id="${d.id}"]`);
   if (!el){ d.ghost.remove(); return; }
