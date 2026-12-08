@@ -540,7 +540,7 @@ button:active{transform:scale(.97)}
           <small id="botUserLabel">bot</small>
         </div>
       </div>
-      <button class="tg-pill tg-back" id="studioReset" type="button" aria-label="Restart setup"><svg viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" width="19" height="19"><path d="M20 11a8 8 0 00-14-4L4 9M4 4v5h5M4 13a8 8 0 0014 4l2-2M20 20v-5h-5"/></svg></button>
+      <button class="tg-pill tg-back" id="studioReset" type="button" aria-label="More options"><span style="font-size:22px;font-weight:800;color:#111">⋮</span></button>
     </div>
     <div class="demo-ribbon hidden" id="demoRibbon"><i class="dot"></i><b>Demo</b><span>not saved</span><span class="sp"></span><button id="rbSample" type="button">Sample</button><button id="rbFresh" type="button">From scratch</button></div>
 
@@ -730,6 +730,7 @@ function saveStat(ok, msg){
 const loading = d => { busy += d; $("bfLoad").classList.toggle("on", busy > 0); };
 async function apiCall(path, opts = {}){
   if (!/^https?:/.test(location.protocol) || (!tgInitData && !web)) return null;
+  if (path !== "/api/save-intro" && String((tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "").startsWith("login_")) return null;
   const post = opts.method === "POST";
   let key = "";
   if (path === "/api/save-intro"){
@@ -1207,13 +1208,17 @@ $("themeBtn").onclick = () => {
 let savedTheme = "dark";
 try { savedTheme = localStorage.getItem("bfTheme") || "dark"; } catch(e){}
 setTheme(savedTheme !== "light");
-render(true);
+const cacheKey = "bfBots_" + (tgUser ? tgUser.id : "");
+let cached = null;
+try { cached = JSON.parse(localStorage.getItem(cacheKey)); } catch(e){}
+if (cached && cached.length){ bots = cached.map(b => ({ ...b, stale: true })); render(false); } else render(true);
 (async () => {
   const data = await apiCall("/api/bots");
-  if (data && Array.isArray(data.bots) && data.bots.length){
+  if (data && Array.isArray(data.bots)){
     bots = data.bots;
-    render(false);
+    try { localStorage.setItem(cacheKey, JSON.stringify(bots)); } catch(e){}
   }
+  render(false);
 })();
 addEventListener("resize", () => {
   const c = $("chart");
@@ -1268,6 +1273,11 @@ function saveBotConfig(){
 }
 
 function openStudio(bot){
+  if (bot.stale){
+    const fresh = bots.find(b => b.id === bot.id);
+    if (!fresh || fresh.stale) return toast("Loading latest settings, please wait", "ok");
+    bot = fresh;
+  }
   activeBot = bot;
   $("botName").textContent = bot.name;
   $("botUserLabel").textContent = bot.user || "bot"; show("demoRibbon", !!bot.demo);
@@ -1737,6 +1747,21 @@ const demoSample = () => { demoBot.config = demoConfig(); openStudio(demoBot); t
 $("rbSample").onclick = demoSample;
 $("rbFresh").onclick = () => { demoBot.config = null; openStudio(demoBot); };
 $("studioReset").onclick = () => {
+  const full = 'class="btn confirm" style="width:100%;margin-top:10px;flex:none;padding:12px"';
+  openM(`<h3>Edit bot</h3><button id="mDesc" ${full}>Edit description</button><button id="mStart" ${full}>Edit start message</button><button id="mReset" ${full}>Restart setup</button>`);
+  const editor = (title, value, max, apply) => {
+    openM(`<h3>${title}</h3><textarea id="mText" rows="6" maxlength="${max}" style="width:100%;padding:10px;font:inherit">${esc(value || "")}</textarea><button id="mSave" ${full}>Save</button>`);
+    $("mSave").onclick = () => {
+      apply($("mText").value.trim());
+      step2Done = true; kbReady = true;
+      saveBotConfig(); closeM(); openStudio(activeBot);
+    };
+  };
+  $("mDesc").onclick = () => editor("Description", desc, 512, v => desc = v);
+  $("mStart").onclick = () => editor("Start message", startMsg, 1000, v => { if (v) startMsg = v; });
+  $("mReset").onclick = () => { closeM(); restartSetup(); };
+};
+const restartSetup = () => {
   if (!activeBot) return;
   if (activeBot.demo){ demoBot.config = null; return openStudio(demoBot); }
   openM(`<h3>Restart setup?</h3><p>This clears the intro, welcome message and buttons of ${esc(activeBot.name)} so you can start again.</p>
@@ -1759,7 +1784,7 @@ $("studioReset").onclick = () => {
     show(`<h2>Website login</h2><p>Check that the website shows this number:</p><h1>${num(code)}</h1><p>If you did not start this login yourself, tap Cancel.</p><button id="gYes" ${btn}>Yes, it's me</button><button id="gNo" ${btn}>Cancel</button>`);
     document.getElementById("gNo").onclick = () => tg.close();
     document.getElementById("gYes").onclick = async e => {
-      e.target.disabled = true;
+      e.target.disabled = true; e.target.textContent = "Connecting…";
       const r = await post("/api/login-approve", { code }).catch(() => ({}));
       if (!r.ok) return show(`<p>Login failed: ${esc(r.error || "network error")}</p>`);
       show(`<h2>✅ Login successful</h2><p>${esc(location.host)}</p><button id="gOpen" ${btn}>Open in browser</button>`);
@@ -1770,15 +1795,20 @@ $("studioReset").onclick = () => {
     document.getElementById("gGo").onclick = async () => {
       const r = await post("/api/login-start").catch(() => ({}));
       if (!r.ok) return toast("Login could not start", "err");
-      show(`<h2>Your number: ${num(r.code)}</h2><a ${btn} href="https://t.me/factoryserver_bot?startapp=login_${r.code}" target="_blank" rel="noopener">Open Telegram</a><p id="gMsg">Confirm in Telegram. This page logs in by itself.</p>`);
+      show(`<h2>Connect with Telegram</h2><p style="color:#16a34a;font-weight:800">✔ No OTP, no password needed</p><p style="opacity:.7">Match code in Telegram: <b>${num(r.code)}</b></p><a ${btn} href="https://t.me/factoryserver_bot?startapp=login_${r.code}" target="_blank" rel="noopener">Open Telegram</a><p id="gMsg">Confirm in Telegram. This page logs in by itself.</p>`);
       const end = Date.now() + 300000;
+      let timer, checking = false;
       const check = async () => {
+        if (checking) return;
         if (Date.now() > end) return location.reload();
+        checking = true; clearTimeout(timer);
         const x = await post("/api/login-poll", { poll: r.poll }).catch(() => ({}));
+        checking = false;
         if (x.session){ localStorage.setItem("bfWeb", JSON.stringify({ session: x.session, user: x.user })); return location.reload(); }
         if (x.error) document.getElementById("gMsg").textContent = x.error;
-        setTimeout(check, 3000);
+        timer = setTimeout(check, 1500);
       };
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
       check();
     };
   } else if (!tgInitData){
