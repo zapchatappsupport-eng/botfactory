@@ -697,7 +697,9 @@ const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : 
 if (tg){
   try { tg.ready(); tg.expand(); } catch(e){}
 }
-const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user : null;
+let web = null;
+try { web = JSON.parse(localStorage.getItem("bfWeb")); } catch(e){}
+const tgUser = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || (web && web.user) || null;
 const tgInitData = tg && tg.initData ? tg.initData : "";
 
 function botPhotoUrl(b){
@@ -727,7 +729,7 @@ function saveStat(ok, msg){
 }
 const loading = d => { busy += d; $("bfLoad").classList.toggle("on", busy > 0); };
 async function apiCall(path, opts = {}){
-  if (!/^https?:/.test(location.protocol)) return null;
+  if (!/^https?:/.test(location.protocol) || (!tgInitData && !web)) return null;
   const post = opts.method === "POST";
   let key = "";
   if (path === "/api/save-intro"){
@@ -738,8 +740,9 @@ async function apiCall(path, opts = {}){
   if (post) loading(1);
   if (key){ $("bfStat").style.display = "none"; try { tg.enableClosingConfirmation(); } catch(e){} }
   try {
-    const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tgInitData, ...(opts.headers || {}) } });
+    const res = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tgInitData, "X-Session": web ? web.session : "", ...(opts.headers || {}) } });
     const data = await res.json();
+    if (res.status === 401 && web && !tgInitData){ localStorage.removeItem("bfWeb"); location.reload(); }
     if (!res.ok || data.ok === false) throw new Error(data.error || "Server error");
     if (key) saveStat(true);
     return data;
@@ -752,7 +755,6 @@ async function apiCall(path, opts = {}){
 }
 
 let bots = [];
-if (!tgInitData) setTimeout(() => toast("Open this app from the bot with /app", "err"), 800);
 
 let view = "home", q = "", T0 = null;
 const fmt = n => n >= 1000 ? (n/1000).toFixed(1).replace(".0","") + "k" : n;
@@ -1741,6 +1743,51 @@ $("studioReset").onclick = () => {
     <div class="mb"><button data-m="x">Cancel</button><button class="dng" data-m="reset">Restart</button></div>`);
 };
 
+</script>
+<div id="bfGate" hidden style="position:fixed;inset:0;z-index:20000;background:var(--bg);color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center"></div>
+<script>
+(() => {
+  const gate = document.getElementById("bfGate");
+  const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": tgInitData }, body: JSON.stringify(body || {}) }).then(r => r.json());
+  const num = code => String(parseInt(code.slice(0, 6), 16) % 9000 + 1000);
+  const btn = 'class="btn confirm" style="width:100%;max-width:320px;flex:none;padding:14px"';
+  const show = html => { gate.innerHTML = html; gate.hidden = false; gate.style.display = "flex"; };
+  gate.style.display = "none";
+  const start = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
+  if (tgInitData && start.startsWith("login_")){
+    const code = start.slice(6);
+    show(`<h2>Website login</h2><p>Check that the website shows this number:</p><h1>${num(code)}</h1><p>If you did not start this login yourself, tap Cancel.</p><button id="gYes" ${btn}>Yes, it's me</button><button id="gNo" ${btn}>Cancel</button>`);
+    document.getElementById("gNo").onclick = () => tg.close();
+    document.getElementById("gYes").onclick = async e => {
+      e.target.disabled = true;
+      const r = await post("/api/login-approve", { code }).catch(() => ({}));
+      if (!r.ok) return show(`<p>Login failed: ${esc(r.error || "network error")}</p>`);
+      show(`<h2>✅ Login successful</h2><p>${esc(location.host)}</p><button id="gOpen" ${btn}>Open in browser</button>`);
+      document.getElementById("gOpen").onclick = () => tg.openLink(location.origin);
+    };
+  } else if (!tgInitData && !web){
+    show(`<h2>BotFactory</h2><p>Log in to manage your bots.</p><button id="gGo" ${btn}>Login with Telegram</button>`);
+    document.getElementById("gGo").onclick = async () => {
+      const r = await post("/api/login-start").catch(() => ({}));
+      if (!r.ok) return toast("Login could not start", "err");
+      show(`<h2>Your number: ${num(r.code)}</h2><a ${btn} href="https://t.me/factoryserver_bot?startapp=login_${r.code}" target="_blank" rel="noopener">Open Telegram</a><p id="gMsg">Confirm in Telegram. This page logs in by itself.</p>`);
+      const end = Date.now() + 300000;
+      const check = async () => {
+        if (Date.now() > end) return location.reload();
+        const x = await post("/api/login-poll", { poll: r.poll }).catch(() => ({}));
+        if (x.session){ localStorage.setItem("bfWeb", JSON.stringify({ session: x.session, user: x.user })); return location.reload(); }
+        if (x.error) document.getElementById("gMsg").textContent = x.error;
+        setTimeout(check, 3000);
+      };
+      check();
+    };
+  } else if (!tgInitData){
+    const out = document.createElement("button");
+    out.className = "icon-btn"; out.textContent = "⎋"; out.setAttribute("aria-label", "Log out");
+    out.onclick = () => { localStorage.removeItem("bfWeb"); location.reload(); };
+    document.querySelector(".top-actions").appendChild(out);
+  }
+})();
 </script>
 </body>
 </html>
