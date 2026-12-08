@@ -13,16 +13,12 @@
       "destination": "/api/app?route=delete-bot"
     },
     {
-      "source": "/api/login-start",
-      "destination": "/api/app?route=login-start"
-    },
-    {
-      "source": "/api/login-poll",
-      "destination": "/api/app?route=login-poll"
-    },
-    {
       "source": "/api/login-approve",
       "destination": "/api/app?route=login-approve"
+    },
+    {
+      "source": "/api/login-exchange",
+      "destination": "/api/app?route=login-exchange"
     }
   ],
   "headers": [
