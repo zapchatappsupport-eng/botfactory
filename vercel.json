@@ -1,0 +1,43 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/bots",
+      "destination": "/api/app?route=bots"
+    },
+    {
+      "source": "/api/save-intro",
+      "destination": "/api/app?route=save-intro"
+    },
+    {
+      "source": "/api/delete-bot",
+      "destination": "/api/app?route=delete-bot"
+    },
+    {
+      "source": "/api/login-start",
+      "destination": "/api/app?route=login-start"
+    },
+    {
+      "source": "/api/login-poll",
+      "destination": "/api/app?route=login-poll"
+    },
+    {
+      "source": "/api/login-approve",
+      "destination": "/api/app?route=login-approve"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ]
+    }
+  ]
+}
