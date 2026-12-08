@@ -1214,6 +1214,7 @@ function bubble(text, cls){
   const d = mkBubble(text, cls); chat.appendChild(d); chat.scrollTop = chat.scrollHeight; return d;
 }
 
+let saveQ = Promise.resolve();
 function saveBotConfig(){
   if (!activeBot) return;
   const payload = {
@@ -1226,7 +1227,10 @@ function saveBotConfig(){
       keyboard: kb.reply
     }
   };
-  if (!activeBot.demo) apiCall("/api/save-intro", { method: "POST", body: JSON.stringify(payload) });
+  if (!activeBot.demo){
+    const body = JSON.stringify(payload);
+    saveQ = saveQ.then(() => apiCall("/api/save-intro", { method: "POST", body }));
+  }
   activeBot.config = {
     desc, imgURL, startMsg, media,
     kb: { inline: kb.inline.map(r=>[...r]), reply: kb.reply.map(r=>[...r]) },
